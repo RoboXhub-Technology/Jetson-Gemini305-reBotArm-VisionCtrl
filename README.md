@@ -443,6 +443,8 @@ python3 mujoco_teleop_v15.py --max-speed 20        # 真机低速安全双向联
 | 跟随整体发肉、滞后大 | 先确认相机运行在 60fps（USB 3.0）与 `dm_mit.yaml` 中 `vel_ff_enable: true` | `pbvs.gain`: `2.50 → 2.75`；补光并启用 `camera.color_exposure_ms: 6.0` |
 | 快速挥手频繁丢手 | 室内运动模糊导致 MediaPipe 漏检 | 改善正面补光 + 确认 `camera.color_exposure_ms: 6.0` |
 
+Jetson 实机的跟随延迟和运动平滑度按 [Jetson 实机跟随调优](#jetson-实机跟随调优) 做对照测试。
+
 ### 高频日志分析命令
 每次运行 `palm_follow_v14.py` 会自动在 `logs/servo_dm_v14_*.csv` 记录 100Hz 伺服与 200Hz 底层执行器状态，可用以下命令定量评估：
 ```bash
@@ -526,9 +528,9 @@ python3 tools/check_env.py
 ./tools/run_all_tests.sh
 ```
 
-### 10.3 Orin Nano 8GB 一键低抖动运行（两档模式 + 远程浏览器预览）
+### 10.3 Orin Nano 8GB 实机启动与调优
 
-内置启动脚本 [tools/run_orin_nano.sh](tools/run_orin_nano.sh) 会自动剥离 `/opt/ros/*`、将 `OMP/OpenBLAS/OpenCV` 线程限制在 `1~2` 核（为 200Hz 达妙 MIT 控制线程预留独占 CPU 核）并加载 [config/v14_orin_nano.yaml](config/v14_orin_nano.yaml)：
+内置启动脚本 [tools/run_orin_nano.sh](tools/run_orin_nano.sh) 会移除 `/opt/ros/*` 路径，设置 OMP 和 OpenBLAS 的默认线程数，并加载 [Orin Nano 预设](config/v14_orin_nano.yaml)。预设也限制了 OpenCV 的线程数。
 
 ```bash
 # 每次开机后先锁定 Orin Nano 最高功耗档 + 锁频 + 256MB USB 缓冲
@@ -538,11 +540,10 @@ sudo ./tools/jetson_perf.sh
 #          在同局域网 PC/手机浏览器打开 http://<ORIN_NANO_IP>:8081/ 即可看实时掌心框与深度 HUD（无连接时零开销）
 ./tools/run_orin_nano.sh --no-arm --mjpeg-port 8081
 
-# 【档位 A — 默认黄金稳态档（15W / 25W 均稳跑，640x480@30fps + ROI 0.60，CPU < 55%）】
+# 【档位 A】默认相机档位 640×480 @ 30 fps
 ./tools/run_orin_nano.sh
 
-# 【档位 B — Orin Nano Super 25W 高频进阶档（60fps 相机 + 隔帧光流 stride=2）】
-#          每 2 帧跑一次 MediaPipe、间隔帧用 <0.5ms LK 光流桥接，实现 60Hz 有效更新 + 30Hz CPU 算力占用！
+# 【档位 B】尝试 60 fps 采集和隔帧检测，实际处理帧率以实机日志为准
 ./tools/run_orin_nano.sh --super60
 
 # 【跨机镜像】无头真机跟随，同时把 100Hz 实时状态推给局域网 PC 的 MuJoCo 3D 窗口
@@ -562,6 +563,40 @@ python3 tools/desktop_follow.py install
 双击桌面上的 **reBot 低速手掌跟随**。如果 Ubuntu 把图标显示为普通文件，先右键选择 **允许启动**。移动仓库目录后，在新位置重新运行安装命令。
 
 桌面入口沿用 Orin Nano 的 640×480 @ 30 fps 预设，使用 `--detect-stride 2 --gain 1.5 --max-vel 0.15` 和独立的无夹爪手势配置，J7 保持启动时的角度。启动即使能机械臂并走向实机 HOME。到位后按 **g** 开始或暂停跟随，按 **q** 退出并等待回零失能。真机使用前请完成手眼标定。
+
+#### Jetson 实机跟随调优
+
+**当前版本的跟随参数仍需实机优化。** 桌面启动器的实机测试基线为相机 640×480 @ 30 fps、`--detect-stride 2`、`--gain 1.5`、`--max-vel 0.15`、夹爪手势关闭。一次 B601-DM + Gemini 305 实机试验中，跟随期间视觉处理帧率的中位数约为 13.6 fps，最低约 6.6 fps，单次取帧和识别等处理耗时最高约 257 ms。该次试验仍使用名义手眼外参，先完成实机手眼标定，再用相同动作比较各方向的跟随误差。
+
+**先对比视觉更新。** 运行下面的命令记录 `stride=2` 的基线，正常退出并等机械臂回零后，将 `stride` 改为 `3` 再跑一轮。两轮都使用 30 fps 和关闭的浏览器预览。让手掌在运动范围外重复同一动作，例如横移约 10 cm、用时约 2 秒，停稳后再反向。
+
+```bash
+stride=2
+env -u PYTHONPATH -u LD_LIBRARY_PATH \
+  ./tools/run_orin_nano.sh \
+  --grasp-cfg config/grasp_follow_only.yaml \
+  --detect-stride "${stride}" --gain 1.5 --max-vel 0.15
+```
+
+`stride=3` 在锁定手掌后多用一帧光流，降低 MediaPipe 的调用频率。处理帧率低点回升且掌心跟踪仍稳定时采用 `3`。出现漂移、掉手或重捕获变慢时恢复到 `2`。首轮用这组对照定位视觉抖动，再另行评估 60 fps 采集档位。
+
+**视觉稳定后，一次试一个控制参数。**
+
+| 实机现象 | 第一轮试调 | 验收 |
+|---|---|---|
+| 手掌仍在慢移，机械臂反复进入 `HOLDING` 并追赶 | 将 `v14.fsm.vel_deadband_off` 从 `0.060` 降至 `0.045 m/s` | 连续慢移时停顿减少，停手后能稳住 |
+| 平顺地持续处于 `TRACKING` 或 `DOCKING`，前后或上下跟随滞后，速度仍有余量 | 将命令行的 `--gain 1.5` 改为 `--gain 1.65`，限速设为 `0.15 m/s` | 移动误差下降，到位时无明显过冲 |
+| 匀速段平顺，只有起步或换向时动作偏急 | 将 `v14.pbvs.max_accel` 从 `4.0` 降至 `3.0 m/s²` | 起步和换向更平滑，起步延迟在可接受范围内 |
+
+调整 YAML 时，复制 [Orin Nano 预设](config/v14_orin_nano.yaml) 作为试验配置。使用 `cp config/v14_orin_nano.yaml /tmp/rebot-v14-tuning.yaml` 建立副本，编辑对应字段，再在上面的终端启动命令末尾追加 `--v14-cfg /tmp/rebot-v14-tuning.yaml`。对照测试沿用本机的限位、工作空间和 MIT 增益，并重复同一条手掌移动路径。
+
+**用运行日志定位阶梯感。** 每轮结束后，从终端的 `[诊断] 高频日志` 行取得 CSV 路径。把命令中的文件名换成每轮实际生成的文件，再运行分析。
+
+```bash
+.venv/bin/python tools/analyze_servo_log.py logs/servo_dm_v14_YYYYMMDD_HHMMSS.csv --json
+```
+
+对照移动误差 P95（`moving_error_p95_m`）、指令与实测关节角偏差 P95（`mit_tracking_err_p95_deg`）、MIT 周期 P99 最大值（`mit_period_p99_ms_max`）和 CAN 失败数（`mit_can_fail_total`）。若关节紧跟指令，且慢移时反复进入 `HOLDING`，先测静止阈值。若跟随期间关节偏差或 MIT 周期明显增大，先检查控制负载。当前 v14 CSV 中的 `processing_ms` 写为 `0`，视觉处理耗时看终端的 `det`。该值包含取帧、识别和光流，无法直接换算成手到机械臂的运动延迟。
 
 ### 10.4 Orin Nano 8GB ↔ PC 局域网跨机 v15 双向数字孪生遥操作
 
