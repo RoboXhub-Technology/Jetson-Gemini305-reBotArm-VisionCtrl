@@ -551,6 +551,18 @@ sudo ./tools/jetson_perf.sh
 
 > 无头 SSH 终端直接支持按键：`g` / `Space` 启停跟随，`q` / `Esc` / `Ctrl+C` 或 `SIGTERM` 均完整执行「停伺服 → 保持 → 缓慢回零到位 → 失能」。
 
+#### Jetson 桌面启动器（低速手掌跟随）
+
+在已经配置 `.venv` 并保存实机 HOME 的 Jetson 图形桌面上，从项目根目录执行一次安装：
+
+```bash
+python3 tools/desktop_follow.py install
+```
+
+双击桌面上的 **reBot 低速手掌跟随**。如果 Ubuntu 把图标显示为普通文件，先右键选择 **允许启动**。移动仓库目录后，在新位置重新运行安装命令。
+
+桌面入口沿用 Orin Nano 的 640×480 @ 30 fps 预设，使用 `--detect-stride 2 --gain 1.5 --max-vel 0.15` 和独立的无夹爪手势配置，J7 保持启动时的角度。启动即使能机械臂并走向实机 HOME。到位后按 **g** 开始或暂停跟随，按 **q** 退出并等待回零失能。真机使用前请完成手眼标定。
+
 ### 10.4 Orin Nano 8GB ↔ PC 局域网跨机 v15 双向数字孪生遥操作
 
 把 8GB 内存完全留给 Orin Nano 的实时控制，把 MuJoCo 3D 渲染放在 PC 端：

@@ -1,0 +1,3 @@
+# Desktop low-speed following leaves J7 at its current angle.
+gripper:
+  enabled: false
